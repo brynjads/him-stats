@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ironman 70.3 Race Explorer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f6efe4;--fg:#3a1218;--mut:#7d5a5f;--card:#f9dde2;--line:#e8cfc9;--acc:#7f1424;--e1:#257de0;--e2:#f47230;--e3:#00b894}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1012;--fg:#f3e8d9;--mut:#c9aeb0;--card:#2e1a1e;--line:#4a2c32;--acc:#f4b3c2;--e1:#338ced;--e2:#e76624;--e3:#00a888}}
+*{box-sizing:border-box}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+h1{margin:0 0 4px;font-size:24px}.sub{color:var(--mut);margin:0 0 16px}
+.ctl{display:flex;flex-wrap:wrap;gap:12px;background:var(--card);padding:12px;border-radius:10px}
+.ctl label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+select,input[type=number]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:14px}
+.chk{flex-direction:row!important;align-items:center;gap:6px!important;font-size:13px!important;color:var(--fg)!important}
+.box{position:relative;height:460px;margin:16px 0}
+.stats{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.stat{background:var(--card);border-radius:8px;padding:8px 12px;flex:1;min-width:150px}
+.stat b{display:block;font-size:18px}.stat span{font-size:12px;color:var(--mut)}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:12px;color:var(--mut)}td.n,th.n{text-align:right}
+.note{font-size:12px;color:var(--mut)}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin:14px 0 -6px;font-size:13px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:50%;display:inline-block;border:2px solid transparent}
+</style>
+</head>
+<body>
+<main>
+<h1>Ironman 70.3 Race Explorer</h1>
+<p class="sub">Every half-distance (70.3) Ironman since 2010. Compare races by best or average overall, swim, bike or run time, for all athletes, men or women.</p>
+<div class="ctl">
+ <label>Statistic<select id="stat"><option value="best">Best time</option><option value="avg">Average time</option></select></label>
+ <label>Segment<select id="metric"><option value="3">Overall</option><option value="0">Swim</option><option value="1">Bike</option><option value="2">Run</option></select></label>
+ <label>Athletes<select id="gender"><option value="A">All</option><option value="M">Men</option><option value="F">Women</option></select></label>
+ <label>Participants<select id="xa"><option value="start">Starters</option><option value="fin">Finishers</option><option value="reg">Registered</option></select></label>
+ <label>View<select id="view"><option value="scatter">Scatter: time vs participants</option><option value="rank">Ranking: fastest races</option><option value="year">Trend: per year</option></select></label>
+ <label>From year<input id="y0" type="number" value="2010" min="2010" max="2026" style="width:80px"></label>
+ <label>To year<input id="y1" type="number" value="2026" min="2010" max="2026" style="width:80px"></label>
+ <label>Race name contains<input id="q" type="text" placeholder="e.g. Haugesund, Bahrain" style="width:170px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px"></label>
+ <label class="chk"><input id="mod" type="checkbox"> Include modified-course races</label>
+</div>
+<div class="legend" id="legend"></div>
+<div class="box"><canvas id="c"></canvas></div>
+<div class="stats" id="stats"></div>
+<div class="tw"><table><thead><tr><th>#</th><th>Race</th><th>Date</th><th class="n">Time</th><th id="whoh">Athlete</th><th class="n">Participants</th></tr></thead><tbody id="tb"></tbody></table></div>
+<p class="note">Times come from finishers whose swim + T1 + bike + T2 + run add up to their finish time (±1%), so timing glitches are dropped. <b>Best time</b> is the fastest such athlete in each race; <b>Average time</b> is the mean of all of them, shown only when it covers at least 20 athletes and half of the finishers. In the yearly trend, averages are weighted by athletes counted. Races flagged as modified-course (shortened swim, bike or run, either marked in the results or detected because the race’s median leg time is under 75% of the usual) are hidden for the affected metrics unless you tick the box (shown hollow). Races whose median finish time is under 4h10 or over 9h look like they are not genuine half-distance results and are excluded.</p>
+</main>
+<script src="data.js"></script>
+<script>
+const $=id=>document.getElementById(id),NAMES=["swim","bike","run","overall"];
+const AFFECT={None:[],Swim:[0,3],Bike:[1,3],Run:[2,3],All:[0,1,2,3]};
+const fmt=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h+":"+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0")};
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// scatter points are colored by era (3 distinct, colorblind-checked colors); see the legend
+const ERAS=[[2010,2014,"--e1"],[2015,2019,"--e2"],[2020,2026,"--e3"]];
+const yc=y=>css((ERAS.find(e=>y<=e[1])||ERAS[2])[2]);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+let chart;
+function rows(){
+  const avg=$("stat").value==="avg",m=+$("metric").value,g=$("gender").value,xa=$("xa").value,y0=+$("y0").value,y1=+$("y1").value,q=$("q").value.toLowerCase(),mod=$("mod").checked;
+  const val=r=>(avg?r.avg[g]:r[g])[m];
+  return RACES.filter(r=>!r.bad&&r.year>=y0&&r.year<=y1&&val(r)&&r.name.toLowerCase().includes(q)).map(r=>{
+    const modified=AFFECT[r.exc].includes(m),v=val(r);
+    // best: v=[seconds, athlete]; average: v=[seconds, athletes counted]
+    return {r,modified,x:r[xa],t:v[0],who:avg?null:v[1],n:avg?v[1]:1};
+  }).filter(o=>mod||!o.modified);
+}
+function draw(){
+  const d=rows(),v=$("view").value,m=+$("metric").value,mn=NAMES[m],avg=$("stat").value==="avg";
+  const W=avg?"Average":"Fastest";
+  const detail=o=>avg?o.n.toLocaleString()+" athletes":o.who;
+  const tick=val=>fmt(val).replace(/:\d\d$/,"");
+  let cfg;
+  const base={responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{}};
+  const grid={color:css("--line")},tc={color:css("--mut")};
+  if(v==="scatter"){
+    const pts=d.map(o=>({x:o.x,y:o.t,o}));
+    cfg={type:"scatter",data:{datasets:[{data:pts,pointRadius:4,pointHoverRadius:7,
+      backgroundColor:pts.map(p=>p.o.modified?"transparent":yc(p.o.r.year)),
+      borderColor:pts.map(p=>yc(p.o.r.year))}]},
+      options:{...base,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>{const o=c.raw.o;return [o.r.name,W+" "+mn+": "+fmt(o.t)+" ("+detail(o)+")","Participants: "+o.x]}}}},
+      scales:{x:{title:{display:true,text:$("xa").selectedOptions[0].text,color:tc.color},grid,ticks:tc},y:{title:{display:true,text:W+" "+mn+" (h:mm)",color:tc.color},grid,ticks:{...tc,callback:tick}}}}};
+  }else if(v==="rank"){
+    const top=[...d].sort((a,b)=>a.t-b.t).slice(0,25);
+    cfg={type:"bar",data:{labels:top.map(o=>o.r.name),datasets:[{data:top.map(o=>o.t),backgroundColor:css("--acc")}]},
+      options:{...base,indexAxis:"y",plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)+" – "+detail(top[c.dataIndex])}}},
+      scales:{x:{min:Math.floor(Math.min(...top.map(o=>o.t))*.97/60)*60,grid,ticks:{...tc,callback:tick},title:{display:true,text:W+" "+mn+" (h:mm)",color:tc.color}},y:{grid:{display:false},ticks:tc}}}};
+  }else{
+    // per year: best = fastest race best that year; average = mean over all counted athletes that year
+    const by={};
+    d.forEach(o=>{const y=o.r.year;
+      if(avg){const b=by[y]||(by[y]={sum:0,n:0,races:0});b.sum+=o.t*o.n;b.n+=o.n;b.races++;b.t=b.sum/b.n}
+      else if(!by[y]||o.t<by[y].t)by[y]=o});
+    const ys=Object.keys(by).sort();
+    const lab=o=>avg?[fmt(o.t)+" – "+o.n.toLocaleString()+" athletes",o.races+" races"]:[fmt(o.t)+" – "+o.who,o.r.name];
+    cfg={type:"line",data:{labels:ys,datasets:[{data:ys.map(y=>by[y].t),borderColor:css("--acc"),backgroundColor:css("--acc"),tension:.2}]},
+      options:{...base,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>lab(by[ys[c.dataIndex]])}}},
+      scales:{x:{grid,ticks:tc},y:{grid,ticks:{...tc,callback:tick},title:{display:true,text:(avg?"Average ":"Best ")+mn+" of the year (h:mm)",color:tc.color}}}}};
+  }
+  $("legend").innerHTML=v==="scatter"?ERAS.map(e=>`<span><i style="background:${css(e[2])}"></i>${e[0]}–${e[1]}</span>`).join("")+($("mod").checked?`<span><i style="border-color:var(--mut)"></i>Modified course</span>`:""):"";
+  if(chart)chart.destroy();chart=new Chart($("c"),cfg);
+  const s=[...d].sort((a,b)=>a.t-b.t),med=s.length&&fmt(s[Math.floor(s.length/2)].t);
+  const tiles=avg
+    ?[["Races shown",d.length],["Fastest race average",s.length&&fmt(s[0].t)],["Race",s.length&&s[0].r.name],["Slowest race average",s.length&&fmt(s[s.length-1].t)+" · "+s[s.length-1].r.name],["Median race average",med]]
+    :[["Races shown",d.length],["Fastest "+mn,s.length&&fmt(s[0].t)],["Held by",s.length&&s[0].who+" · "+s[0].r.name],["Median of race bests",med]];
+  $("stats").innerHTML=s.length?tiles.map(a=>`<div class="stat"><b>${esc(a[1])}</b><span>${a[0]}</span></div>`).join(""):"<p>No races match these filters.</p>";
+  $("whoh").textContent=avg?"Athletes counted":"Athlete";
+  $("tb").innerHTML=s.slice(0,50).map((o,i)=>`<tr><td>${i+1}</td><td>${esc(o.r.name)}${o.modified?" *":""}</td><td>${o.r.date||o.r.year}</td><td class="n">${fmt(o.t)}</td><td>${esc(detail(o))}</td><td class="n">${o.x.toLocaleString()}</td></tr>`).join("");
+}
+document.querySelectorAll("select,input").forEach(e=>e.addEventListener("input",draw));
+matchMedia("(prefers-color-scheme:dark)").addEventListener("change",draw);
+draw();
+</script>
+</body>
+</html>
