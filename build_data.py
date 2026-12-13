@@ -1,5 +1,5 @@
 """Aggregate the per-athlete Ironman 70.3 (half-distance) CSV into per-race statistics -> data.js (race list) + data/<group>.js (one file per group)"""
-import pandas as pd, numpy as np, json, sys, os, re, math
+import pandas as pd, numpy as np, json, sys, os, re, math, csv
 src = sys.argv[1] if len(sys.argv) > 1 else "../HIM_data_from_2010.csv"
 # the half-distance CSV has no header row; it uses the same columns as the full-distance file
 COLS = ("distance,competition,year,race_date,race_id,series_id,region,race_name,exception,aid,bi,n,c,g,di,kd,rid,rty,"
@@ -24,6 +24,28 @@ def exception(rid, given):
     if given == "All": return "All"
     if rid in short.index: legs |= {LEG[c] for c in LEG if short.loc[rid, c]}
     return "None" if not legs else legs.pop() if len(legs) == 1 else "All"
+
+
+# where each race is held: race_locations.csv maps a series (or a single race_id, for championships that move) to its country
+CONT = {"Africa": ["Egypt", "Morocco", "Rwanda", "South Africa"],
+        "Asia": ["Bahrain", "China", "India", "Indonesia", "Israel", "Japan", "Kazakhstan", "Malaysia", "Oman", "Philippines", "Singapore",
+                 "South Korea", "Sri Lanka", "Taiwan", "Thailand", "United Arab Emirates", "Vietnam"],
+        "Europe": ["Andorra", "Austria", "Belgium", "Croatia", "Czechia", "Denmark", "Estonia", "Finland", "France", "Germany", "Greece",
+                   "Hungary", "Ireland", "Italy", "Luxembourg", "Netherlands", "Norway", "Poland", "Portugal", "Russia", "Serbia", "Slovenia",
+                   "Spain", "Sweden", "Switzerland", "Turkey", "United Kingdom"],
+        "North America": ["Canada", "Costa Rica", "Dominican Republic", "El Salvador", "Mexico", "Panama", "Puerto Rico", "United States",
+                          "US Virgin Islands"],  # incl. Central America and the Caribbean
+        "Oceania": ["Australia", "New Zealand", "Northern Mariana Islands"],
+        "South America": ["Argentina", "Brazil", "Chile", "Colombia", "Ecuador", "Paraguay", "Peru", "Uruguay"]}
+CONT = {c: k for k, v in CONT.items() for c in v}
+LOC = {}
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "race_locations.csv")) as f:
+    for key, country, cont in list(csv.reader(f))[1:]:
+        LOC[int(key) if key.isdigit() else key] = (country or None, CONT[country] if country else cont or None)
+def location(rid, comp):
+    loc = LOC.get(int(rid)) or LOC.get(str(comp).strip())
+    if loc is None or loc == (None, None): print("no location for", comp, rid)
+    return loc or (None, None)
 
 
 def age_group(di):
@@ -55,7 +77,8 @@ meta, per = [], {k: {} for k, _, _ in GROUPS}
 for rid, g in d.groupby("race_id"):
     fin = g[g.fs == "FIN"]
     med = fin.ot.median()
-    meta.append(dict(id=int(rid), name=g.race_name.iloc[0], comp=g.competition.iloc[0],
+    ctry, cont = location(rid, g.competition.iloc[0])
+    meta.append(dict(id=int(rid), name=g.race_name.iloc[0], comp=g.competition.iloc[0], ctry=ctry, cont=cont,
                      year=int(g.year.iloc[0]), date=g.race_date.dropna().iloc[0] if g.race_date.notna().any() else None,
                      exc=exception(rid, g.exception.iloc[0]), reg=len(g), start=int((g.fs != "DNS").sum()), fin=len(fin),
                      bad=int(not (15000 <= med <= 32400))))  # median finish outside 4h10-9h => not a genuine half-distance result set

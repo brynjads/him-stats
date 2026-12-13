@@ -1,6 +1,6 @@
 # Ironman 70.3 Race Explorer
 
-Interactive charts of overall / swim / bike / run times per half-distance (70.3) Ironman race since 2010 (best, average, top 5% or 10% average, or the top 5% or 10% cutoff, i.e. the time needed to make it), for all athletes, men, women or any age group: against number of participants, as a ranking, or as a yearly trend.
+Interactive charts of overall / swim / bike / run times per half-distance (70.3) Ironman race since 2010 (best, average, top 5% or 10% average, or the time needed to make the top 5% or 10%), for all athletes, men, women or any age group, and for races in any continent or country: against number of participants, as a ranking, or as a yearly trend.
 
 Live at https://brynjads.github.io/him-stats/. The full-distance version is at https://brynjads.github.io/ironman-stats/.
 
@@ -13,5 +13,6 @@ Live at https://brynjads.github.io/him-stats/. The full-distance version is at h
 - An athlete's segment times only count if swim + T1 + bike + T2 + run adds up to their finish time (within 1%), and each time must be within plausible bounds.
 - Legs marked as shortened in the results, or whose race median is under 75% of the typical race median, count as modified course.
 - Races whose median finish time is under 4h10 or over 9h are excluded.
-- Top 5% / 10% averages and cutoffs are of each group's counted athletes in that race (rounded up, so at least one athlete). Averages, top-% values and cutoffs need at least 20 athletes (10 for an age group) and half of the group's finishers.
+- Top 5% / 10% averages and "time to make top 5% / 10%" (the slowest time still inside the top 5% / 10%, i.e. the 5th / 10th percentile of times) are of each group's counted athletes in that race (rounded up, so at least one athlete). Averages, top-% values and cutoffs need at least 20 athletes (10 for an age group) and half of the group's finishers.
 - Age groups come from the division column: pros, the 5-year bands, and 80+ (80-84, 85-89 and so on merged). Catch-all divisions such as M70+, plus para and relay entries, are left out of the age groups.
+- Race location (where the race is held) comes from `race_locations.csv`: each row maps a race series, or a single race_id for championships that move venue, to a country; the build script assigns continents. Central America and the Caribbean count as North America. Add a row there when a new series appears (the build prints `no location for ...`).
