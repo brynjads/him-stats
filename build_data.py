@@ -1,4 +1,5 @@
-"""Aggregate the per-athlete Ironman 70.3 (half-distance) CSV into per-race statistics -> data.js (race list) + data/<group>.js (one file per group)"""
+"""Aggregate the per-athlete Ironman 70.3 (half-distance) CSV into per-race statistics -> data.js (race list) + data/<group>.js (one file per group)
++ data/nat/<country>.js (the same per group, counting only athletes of one nationality)"""
 import pandas as pd, numpy as np, json, sys, os, re, math, csv
 src = sys.argv[1] if len(sys.argv) > 1 else "../HIM_data_from_2010.csv"
 # the half-distance CSV has no header row; it uses the same columns as the full-distance file
@@ -58,22 +59,83 @@ def age_group(di):
     return m.group(1) + m.group(2) if m.group(4) and int(m.group(4)) - lo <= 6 else None  # drop catch-alls like M70+ or M70-99
 
 
+# athlete nationality: merge spelling variants; only countries with enough results get a filter option
+NAT_ALIAS = {"Argentinia": "Argentina", "Korea": "South Korea", "KOREA": "South Korea", "Republic of Korea": "South Korea",
+             "UNITED STATE": "United States", "UNITED STATES": "United States", "US": "United States", "USA": "United States",
+             "USA (United States)": "United States", "Vereinigte Staaten": "United States", "Estados Unidos": "United States",
+             "Russian Federation": "Russia", "RUSSIAN": "Russia", "Russian": "Russia", "RUS (Russia)": "Russia",
+             "Czech Republic": "Czechia", "Tschechische Republik": "Czechia", "Taiwan, Province of China": "Taiwan",
+             "Schweiz": "Switzerland", "Deutschland": "Germany", "German": "Germany", "GER (Germany)": "Germany",
+             "The Netherlands": "Netherlands", "Nederland": "Netherlands", "NEDERLAND": "Netherlands", "Niederlande": "Netherlands",
+             "Swaziland": "Eswatini", "Reunion": "Réunion", "RÃ©union": "Réunion", "Curacao": "Curaçao", "CuraÃ§ao": "Curaçao",
+             "Gaudeloupe": "Guadeloupe", "GUADELOUPE": "Guadeloupe", "Virgin Islands": "US Virgin Islands",
+             "Virgin Islands, U.S.": "US Virgin Islands", "United States Virgin Islands": "US Virgin Islands",
+             "Virgin Islands, British": "British Virgin Islands", "Viet Nam": "Vietnam", "Macedonia": "North Macedonia",
+             "Republic of North Macedonia": "North Macedonia", "Cote D'Ivoire": "Côte d'Ivoire", "CÃ´te d'Ivoire": "Côte d'Ivoire",
+             "Syrian Arab Republic": "Syria", "Palestinian Territory": "Palestine", "Palestinian Territory, Occupied": "Palestine",
+             "Holy See (Vatican City State)": "Holy See", "Cape Verde": "Cabo Verde", "Brunei Darussalam": "Brunei",
+             "Macao": "Macau", "Hongkong": "Hong Kong", "Isle Of Man": "Isle of Man", "Tanzania, United Republic of": "Tanzania",
+             "Lao People's Democratic Republic": "Laos", "Libyan Arab Jamahiriya": "Libya", "INDIA": "India", "IRAN": "Iran",
+             "Saint Barthlemy": "Saint Barthélemy", "Saint BarthÃ©lemy": "Saint Barthélemy", "Ã…land Islands": "Åland Islands"}
+NAT_JUNK = {"", "Unknown", "-Redacted-", "---", "Antarctica", "United States Minor Outlying Islands"}
+MIN_NAT = 100  # fewest results (in this file) for a nationality to be offered
+def nationality(c):
+    c = str(c).strip()
+    c = NAT_ALIAS.get(c, c)
+    return None if c in NAT_JUNK or len(c) <= 3 else c  # short codes like "ES" or "D" are ambiguous
+
+
 d["ag"] = d.di.map(age_group)
+d["nat"] = d.c.map(nationality)
+cnt = d.nat.value_counts()
+d.loc[~d.nat.isin(cnt[cnt >= MIN_NAT].index), "nat"] = None
 AGS = sorted(d.ag.dropna().unique(), key=lambda a: (a[0] == "M", a[1:] != "PRO", a[1:]))
-GROUPS = [("A", "All athletes", None), ("M", "Men", "Male"), ("F", "Women", "Female")] + [(a, a, a) for a in AGS]
+GROUPS = [("A", "All athletes"), ("M", "Men"), ("F", "Women")] + [(a, a) for a in AGS]
 
 
-def stats(times, nfin, who, min_n):
-    """[best, athlete, n, average, top5% average, top10% average, 5% cutoff, 10% cutoff]; the aggregate
-    values are null unless at least min_n athletes are counted and they make up half of the group's finishers"""
-    t = np.sort(times)
-    best = [int(t[0]), who, int(len(t))]
-    if len(t) < max(min_n, 0.5 * nfin): return best + [None] * 5
-    k5, k10 = math.ceil(0.05 * len(t)), math.ceil(0.10 * len(t))
-    return best + [int(round(x)) for x in (t.mean(), t[:k5].mean(), t[:k10].mean(), t[k5 - 1], t[k10 - 1])]
+def expand(df):
+    """one row per athlete and group they count in: All, Men/Women, and their age group"""
+    df = df[["race_id", "n", "g", "ag", "nat", "fs", "ok", "st", "bt", "rt", "ot"]].assign(pos=np.arange(len(df)))
+    mf = df[df.g.isin(["Male", "Female"])]
+    return pd.concat([df.assign(grp="A"), mf.assign(grp=mf.g.map({"Male": "M", "Female": "F"})), df[df.ag.notna()].assign(grp=df.ag)])
 
 
-meta, per = [], {k: {} for k, _, _ in GROUPS}
+def compute(e, keys):
+    """Per group of `keys` (e.g. race + athlete group) and per segment (swim, bike, run, overall):
+    [best, athlete, athletes counted, average, top5% average, top10% average, time to make top 5%, time to make top 10%].
+    The aggregate values are null unless at least 20 athletes (10 in an age group) are counted and they make up
+    half of the group's finishers."""
+    nfin = e[e.fs == "FIN"].groupby(keys).size()
+    res = {}
+    for i, m in enumerate("sbro"):
+        lo, hi = B[m]
+        c = col[m]
+        v = e[(e.fs == "FIN" if m == "o" else e.ok) & (e[c] >= lo) & (e[c] <= hi)]
+        v = v.sort_values(keys + [c, "pos"], kind="stable")  # ties keep file order, so "best" is the first listed
+        t = v[c].to_numpy(dtype=float)
+        gb = v.groupby(keys, sort=False)
+        starts = np.flatnonzero(gb.cumcount().to_numpy() == 0)
+        n = np.diff(np.append(starts, len(v)))
+        cs = np.cumsum(t)
+        before = np.where(starts > 0, cs[starts - 1], 0)
+        k5, k10 = np.ceil(0.05 * n).astype(int), np.ceil(0.10 * n).astype(int)
+        i5, i10 = starts + k5 - 1, starts + k10 - 1
+        mean, top5, top10 = (cs[starts + n - 1] - before) / n, (cs[i5] - before) / k5, (cs[i10] - before) / k10
+        kv = list(zip(*(v[k].to_numpy()[starts] for k in keys)))
+        nf = nfin.reindex(pd.MultiIndex.from_tuples(kv, names=keys) if len(keys) > 1 else [k[0] for k in kv]).to_numpy()
+        who = v.n.to_numpy()[starts]
+        for j, key in enumerate(kv):
+            min_n = 20 if key[-1] in ("A", "M", "F") else 10  # age groups are small, so allow fewer athletes
+            rec = [int(t[starts[j]]), str(who[j]), int(n[j])]
+            if n[j] >= max(min_n, 0.5 * nf[j]):
+                rec += [int(round(x)) for x in (mean[j], top5[j], top10[j], t[i5[j]], t[i10[j]])]
+            else:
+                rec += [None] * 5
+            res.setdefault(key, [None] * 4)[i] = rec
+    return dict(sorted(res.items()))  # races in id order
+
+
+meta = []
 for rid, g in d.groupby("race_id"):
     fin = g[g.fs == "FIN"]
     med = fin.ot.median()
@@ -82,27 +144,27 @@ for rid, g in d.groupby("race_id"):
                      year=int(g.year.iloc[0]), date=g.race_date.dropna().iloc[0] if g.race_date.notna().any() else None,
                      exc=exception(rid, g.exception.iloc[0]), reg=len(g), start=int((g.fs != "DNS").sum()), fin=len(fin),
                      bad=int(not (15000 <= med <= 32400))))  # median finish outside 4h10-9h => not a genuine half-distance result set
-    for key, _, sel in GROUPS:
-        sub = g if sel is None else g[g.g == sel] if key in ("M", "F") else g[g.ag == sel]
-        if not len(sub): continue
-        nfin = int((sub.fs == "FIN").sum())
-        min_n = 20 if key in ("A", "M", "F") else 10  # age groups are small, so allow fewer athletes
-        segs = []
-        for m in "sbro":
-            lo, hi = B[m]
-            s = (fin if m == "o" else sub[sub.ok])
-            s = s[(s[col[m]] >= lo) & (s[col[m]] <= hi) & s.index.isin(sub.index)]
-            segs.append(stats(s[col[m]].to_numpy(), nfin, str(s.loc[s[col[m]].idxmin()].n), min_n) if len(s) else None)
-        if any(segs): per[key][int(rid)] = segs  # swim, bike, run, overall
-
 meta.sort(key=lambda r: (r["date"] or str(r["year"]), r["name"]))
-groups = [dict(key=k, label=l, file=k.replace("+", "plus")) for k, l, _ in GROUPS]
-open("data.js", "w").write("window.RACES=" + json.dumps(meta, separators=(",", ":"), ensure_ascii=False) +
-                           ";\nwindow.GROUPS=" + json.dumps(groups, separators=(",", ":")) + ";\nwindow.G={};")
-os.makedirs("data", exist_ok=True)
-for f in os.listdir("data"):
-    if f.endswith(".js"): os.remove(os.path.join("data", f))
+
+e = expand(d)
+per = {k: {} for k, _ in GROUPS}  # all nationalities: group -> race -> segments
+for (rid, grp), segs in compute(e, ["race_id", "grp"]).items(): per[grp][int(rid)] = segs
+nat = {}  # one nationality: nationality -> group -> race -> segments
+for (nt, rid, grp), segs in compute(e[e.nat.notna()], ["nat", "race_id", "grp"]).items():
+    nat.setdefault(nt, {}).setdefault(grp, {})[int(rid)] = segs
+
+slug = lambda x: re.sub(r"[^A-Za-z0-9]+", "-", x).strip("-")
+groups = [dict(key=k, label=l, file=slug(k.replace("+", "plus"))) for k, l in GROUPS]
+nats = [dict(name=k, file=slug(k), n=int(cnt[k])) for k in sorted(nat)]
+J = lambda x: json.dumps(x, separators=(",", ":"), ensure_ascii=False)
+open("data.js", "w").write("window.RACES=" + J(meta) + ";\nwindow.GROUPS=" + J(groups) + ";\nwindow.NATS=" + J(nats) +
+                           ";\nwindow.G={};window.N={};")
+for folder in ("data", "data/nat"):
+    os.makedirs(folder, exist_ok=True)
+    for f in os.listdir(folder):
+        if f.endswith(".js"): os.remove(os.path.join(folder, f))
 for gr in groups:
-    open(f"data/{gr['file']}.js", "w").write(f"window.G[{json.dumps(gr['key'])}]=" +
-                                             json.dumps(per[gr["key"]], separators=(",", ":"), ensure_ascii=False) + ";")
-print(len(meta), "races;", sum(r["bad"] for r in meta), "flagged;", len(groups), "groups")
+    open(f"data/{gr['file']}.js", "w").write(f"window.G[{json.dumps(gr['key'])}]=" + J(per[gr["key"]]) + ";")
+for nt in nats:
+    open(f"data/nat/{nt['file']}.js", "w").write(f"window.N[{J(nt['name'])}]=" + J(nat[nt["name"]]) + ";")
+print(len(meta), "races;", sum(r["bad"] for r in meta), "flagged;", len(groups), "groups;", len(nats), "nationalities")

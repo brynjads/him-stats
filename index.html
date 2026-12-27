@@ -32,11 +32,12 @@ th{font-size:12px;color:var(--mut)}td.n,th.n{text-align:right}
 <body>
 <main>
 <h1>Ironman 70.3 Race Explorer</h1>
-<p class="sub">Every half-distance (70.3) Ironman since 2010. Compare races by best time, average time, top 5% or 10% average, or the time needed to make the top 5% or 10%: overall, swim, bike or run, for all athletes, men, women or any age group, in any continent or country.</p>
+<p class="sub">Every half-distance (70.3) Ironman since 2010. Compare races by best time, average time, top 5% or 10% average, or the time needed to make the top 5% or 10%: overall, swim, bike or run, for all athletes, men, women or any age group, of any nationality, in any continent or country.</p>
 <div class="ctl">
  <label>Statistic<select id="stat"><option value="best">Best time</option><option value="avg">Average time</option><option value="t5">Top 5% average</option><option value="t10">Top 10% average</option><option value="c5">Time to make top 5%</option><option value="c10">Time to make top 10%</option></select></label>
  <label>Segment<select id="metric"><option value="3">Overall</option><option value="0">Swim</option><option value="1">Bike</option><option value="2">Run</option></select></label>
  <label>Athletes<select id="gender"></select></label>
+ <label>Nationality<select id="nat"></select></label>
  <label>Race location<select id="loc"></select></label>
  <label>Participants<select id="xa"><option value="start">Starters</option><option value="fin">Finishers</option><option value="reg">Registered</option><option value="grp">Athletes counted in group</option></select></label>
  <label>View<select id="view"><option value="scatter">Scatter: time vs participants</option><option value="rank">Ranking: fastest races</option><option value="year">Trend: per year</option></select></label>
@@ -50,7 +51,7 @@ th{font-size:12px;color:var(--mut)}td.n,th.n{text-align:right}
 <div class="stats" id="stats"></div>
 <div class="tw"><table><thead><tr><th>#</th><th>Race</th><th>Country</th><th>Date</th><th class="n">Time</th><th id="whoh">Athlete</th><th class="n">Participants</th></tr></thead><tbody id="tb"></tbody></table></div>
 <p class="note" id="loading" hidden>Loading…</p>
-<p class="note">Times come from finishers whose swim + T1 + bike + T2 + run add up to their finish time (±1%), so timing glitches are dropped. <b>Best time</b> is the fastest such athlete in each race; <b>Average time</b> is the mean of all of them. <b>Top 5% / 10% average</b> is the mean of the fastest 5% / 10% of them (rounded up, so at least one athlete), and <b>Time to make top 5% / 10%</b> is the time of the slowest athlete still inside that 5% / 10% (the 5th / 10th percentile of times, since lower is faster). Percentages are of the selected athletes (all, men, women or one age group) in that race. Averages, top-% values and cutoffs are shown only when they cover at least 20 athletes (10 for an age group) and half of the group’s finishers. In the yearly trend they are weighted by athletes counted. Age groups are as listed in the results; catch-all divisions such as “M70+” and para or relay entries are left out of the age groups but count in All, Men and Women. Race location is where the race is held (not where athletes are from); Central America and the Caribbean count as North America. A few championships whose venue is unclear in the data have a continent but no country. Races flagged as modified-course (shortened swim, bike or run, either marked in the results or detected because the race’s median leg time is under 75% of the usual) are hidden for the affected metrics unless you tick the box (shown hollow). Races whose median finish time is under 4h10 or over 9h look like they are not genuine half-distance results and are excluded.</p>
+<p class="note">Times come from finishers whose swim + T1 + bike + T2 + run add up to their finish time (±1%), so timing glitches are dropped. <b>Best time</b> is the fastest such athlete in each race; <b>Average time</b> is the mean of all of them. <b>Top 5% / 10% average</b> is the mean of the fastest 5% / 10% of them (rounded up, so at least one athlete), and <b>Time to make top 5% / 10%</b> is the time of the slowest athlete still inside that 5% / 10% (the 5th / 10th percentile of times, since lower is faster). Percentages are of the selected athletes (all, men, women or one age group) in that race. Averages, top-% values and cutoffs are shown only when they cover at least 20 athletes (10 for an age group) and half of the group’s finishers. In the yearly trend they are weighted by athletes counted. Age groups are as listed in the results; catch-all divisions such as “M70+” and para or relay entries are left out of the age groups but count in All, Men and Women. <b>Nationality</b> counts only athletes of that country, so “top 5%” then means the fastest 5% of them in each race (the same minimum numbers apply); spelling variants in the results are merged, and countries with under 100 results are not offered. Race location is where the race is held (not where athletes are from); Central America and the Caribbean count as North America. A few championships whose venue is unclear in the data have a continent but no country. Races flagged as modified-course (shortened swim, bike or run, either marked in the results or detected because the race’s median leg time is under 75% of the usual) are hidden for the affected metrics unless you tick the box (shown hollow). Races whose median finish time is under 4h10 or over 9h look like they are not genuine half-distance results and are excluded.</p>
 </main>
 <script src="data.js"></script>
 <script>
@@ -75,28 +76,32 @@ const conts={};RACES.forEach(r=>{if(r.cont){const c=conts[r.cont]||(conts[r.cont
 $("loc").innerHTML='<option value="">Everywhere</option>'+Object.keys(conts).sort().map(c=>`<optgroup label="${c}"><option value="c:${c}">All of ${c}</option>`+
   Object.keys(conts[c]).sort().map(n=>`<option value="n:${esc(n)}">${esc(n)}</option>`).join("")+"</optgroup>").join("");
 // each group's numbers live in data/<group>.js and are loaded the first time the group is picked
-function load(key,done){
-  if(G[key])return done();
-  const g=GROUPS.find(g=>g.key===key);$("loading").hidden=false;
-  const el=document.createElement("script");el.src="data/"+encodeURIComponent(g.file)+".js";
-  el.onload=()=>{$("loading").hidden=true;done()};el.onerror=()=>{$("loading").textContent="Could not load data for "+g.label+".";};
+// one nationality's numbers (every group) live in data/nat/<country>.js, also loaded when first picked
+$("nat").innerHTML='<option value="">All nationalities</option>'+NATS.map(n=>`<option value="${esc(n.name)}">${esc(n.name)}</option>`).join("");
+function load(src,label,done){
+  $("loading").hidden=false;$("loading").textContent="Loading…";
+  const el=document.createElement("script");el.src=src;
+  el.onload=()=>{$("loading").hidden=true;done()};el.onerror=()=>{$("loading").textContent="Could not load data for "+label+".";};
   document.head.appendChild(el);
 }
+// the numbers for the chosen group, for all nationalities or just one
+const groupData=()=>{const g=$("gender").value,nt=$("nat").value;return nt?(N[nt][g]||{}):G[g]};
 let chart;
 function rows(){
   const st=$("stat").value,[i]=STATS[st],m=+$("metric").value,g=$("gender").value,xa=$("xa").value,y0=+$("y0").value,y1=+$("y1").value,q=$("q").value.toLowerCase(),mod=$("mod").checked;
-  const data=G[g],loc=$("loc").value,inLoc=r=>!loc||(loc[0]==="c"?r.cont:r.ctry)===loc.slice(2);
+  const data=groupData(),loc=$("loc").value,inLoc=r=>!loc||(loc[0]==="c"?r.cont:r.ctry)===loc.slice(2);
   return RACES.filter(r=>!r.bad&&inLoc(r)&&r.year>=y0&&r.year<=y1&&r.name.toLowerCase().includes(q)&&data[r.id]&&data[r.id][m]&&data[r.id][m][i]!==null).map(r=>{
     const v=data[r.id][m];
     return {r,modified:AFFECT[r.exc].includes(m),x:xa==="grp"?v[2]:r[xa],t:v[i],who:v[1],n:v[2]};
   }).filter(o=>mod||!o.modified);
 }
 function draw(){
-  const g=$("gender").value;
-  if(!G[g])return load(g,draw);
+  const g=$("gender").value,nt=$("nat").value;
+  if(nt&&!N[nt]){const n=NATS.find(x=>x.name===nt);return load("data/nat/"+encodeURIComponent(n.file)+".js",nt,draw)}
+  if(!nt&&!G[g]){const x=GROUPS.find(x=>x.key===g);return load("data/"+encodeURIComponent(x.file)+".js",x.label,draw)}
   const d=rows(),v=$("view").value,m=+$("metric").value,mn=NAMES[m],st=$("stat").value,best=st==="best",[,W,p]=STATS[st];
-  const grp=$("gender").selectedOptions[0].text,N=o=>o.n.toLocaleString();
-  const detail=o=>best?o.who:!p?N(o)+" athletes":st[0]==="t"?"fastest "+Math.ceil(p*o.n)+" of "+N(o):ord(Math.ceil(p*o.n))+" of "+N(o);
+  const grp=$("gender").selectedOptions[0].text+(nt?" from "+nt:""),cnt=o=>o.n.toLocaleString();
+  const detail=o=>best?o.who:!p?cnt(o)+" athletes":st[0]==="t"?"fastest "+Math.ceil(p*o.n)+" of "+cnt(o):ord(Math.ceil(p*o.n))+" of "+cnt(o);
   const tick=(val,i,ts)=>ts.length>1&&Math.abs(ts[1].value-ts[0].value)<60?fmt(val):fmt(val).replace(/:\d\d$/,""); // seconds only when ticks are under a minute apart
   // put time-axis ticks on round steps (10 s ... 2 h) so the h:mm labels are evenly spaced
   const nice=ax=>{if(!isFinite(ax.min)||!isFinite(ax.max))return;const r=ax.max-ax.min,st=[10,15,30,60,120,300,600,900,1800,3600,7200].find(x=>r/x<=8)||7200;
