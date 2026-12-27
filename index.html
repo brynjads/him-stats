@@ -91,7 +91,7 @@ let chart;
 function rows(perEdition){
   const st=$("stat").value,[i]=STATS[st],m=+$("metric").value,g=$("gender").value,xa=$("xa").value,y0=+$("y0").value,y1=+$("y1").value,q=$("q").value.toLowerCase(),mod=$("mod").checked;
   const data=groupData(),loc=$("loc").value,inLoc=r=>!loc||(loc[0]==="c"?r.cont:r.ctry)===loc.slice(2);
-  const list=RACES.filter(r=>!r.bad&&inLoc(r)&&r.year>=y0&&r.year<=y1&&r.name.toLowerCase().includes(q)&&data[r.id]&&data[r.id][m]&&data[r.id][m][i]!==null).map(r=>{
+  const list=RACES.filter(r=>!r.bad&&inLoc(r)&&r.year>=y0&&r.year<=y1&&(r.name+" "+r.comp).toLowerCase().includes(q)&&data[r.id]&&data[r.id][m]&&data[r.id][m][i]!==null).map(r=>{
     const v=data[r.id][m];
     return {r,modified:AFFECT[r.exc].includes(m),x:xa==="grp"?v[2]:r[xa],t:v[i],who:v[1],n:v[2]};
   }).filter(o=>mod||!o.modified);

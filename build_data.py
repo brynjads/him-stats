@@ -15,6 +15,37 @@ d = d[d.fs != "DQ"]
 # an athlete's segment times only count if swim+T1+bike+T2+run adds up to the finish time (within 1%)
 tot = d.st + d.t1t.fillna(0) + d.bt + d.t2t.fillna(0) + d.rt
 d["ok"] = ((tot - d.ot).abs() / d.ot < 0.01) & (d.fs == "FIN")
+
+
+# Some races appear twice under different ids (often under an older name, or filed under a second year).
+# Duplicates: identical finish times, or the same year with the same men's and women's winning times and
+# finisher counts within 2%. Keep the earliest year, then a copy with a date, then the bigger and newer record.
+fin_ = d[(d.fs == "FIN") & (d.ot >= B["o"][0]) & (d.ot <= B["o"][1])]
+gr_ = d.groupby("race_id")
+info = pd.DataFrame({"year": gr_.year.first(), "dated": gr_.race_date.apply(lambda s: s.notna().any()), "reg": gr_.size(),
+                     "name": gr_.race_name.first(), "fin": fin_.groupby("race_id").size(),
+                     "sig": fin_.groupby("race_id").ot.apply(lambda s: hash(tuple(np.sort(s.to_numpy()))))})
+best_ = fin_.groupby(["race_id", "g"]).ot.min().unstack()
+info["bm"], info["bf"] = best_.get("Male"), best_.get("Female")
+info = info.sort_index(ascending=False).sort_values(["year", "dated", "reg"], ascending=[True, False, False], kind="stable")
+drop = {}
+for rid, r in info.iterrows():
+    if rid in drop or pd.isna(r.fin): continue
+    same = info[(info.index != rid) & ~info.index.isin(list(drop)) & ((info.sig == r.sig) | ((info.year == r.year) & (info.bm == r.bm) &
+                (info.bf == r.bf) & ((info.fin - r.fin).abs() <= 0.02 * np.maximum(info.fin, r.fin))))]
+    for other in same.index:
+        if other not in drop: drop[other] = rid
+for other, kept in drop.items():
+    print(f"duplicate dropped: {info.name[other]} (id {other}) = {info.name[kept]} (id {kept})")
+d = d[~d.race_id.isin(list(drop))]
+
+# race series: renamed races are merged under one name (race_series.csv maps an old name, or one race_id, to the series)
+SER = {}
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "race_series.csv")) as f:
+    for key, series in list(csv.reader(f))[1:]:
+        SER[int(key) if key.isdigit() else key] = series
+d["comp0"] = d.competition.astype(str).str.strip()
+d["series"] = d.race_id.map(SER).fillna(d.comp0.map(SER)).fillna(d.comp0)
 # Some shortened legs are not marked in the source data. If a race's median swim, bike or run time
 # (of valid finishers) is under 75% of the typical race median, treat that leg as modified.
 seg_med = d[d.ok].groupby("race_id")[["st", "bt", "rt"]].median()
@@ -43,9 +74,9 @@ LOC = {}
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "race_locations.csv")) as f:
     for key, country, cont in list(csv.reader(f))[1:]:
         LOC[int(key) if key.isdigit() else key] = (country or None, CONT[country] if country else cont or None)
-def location(rid, comp):
-    loc = LOC.get(int(rid)) or LOC.get(str(comp).strip())
-    if loc is None or loc == (None, None): print("no location for", comp, rid)
+def location(rid, series, comp):
+    loc = LOC.get(int(rid)) or LOC.get(series) or LOC.get(str(comp).strip())
+    if loc is None or loc == (None, None): print("no location for", series, rid)
     return loc or (None, None)
 
 
@@ -139,8 +170,8 @@ meta = []
 for rid, g in d.groupby("race_id"):
     fin = g[g.fs == "FIN"]
     med = fin.ot.median()
-    ctry, cont = location(rid, g.competition.iloc[0])
-    meta.append(dict(id=int(rid), name=g.race_name.iloc[0], comp=g.competition.iloc[0], ctry=ctry, cont=cont,
+    ctry, cont = location(rid, g.series.iloc[0], g.competition.iloc[0])
+    meta.append(dict(id=int(rid), name=g.race_name.iloc[0], comp=g.series.iloc[0], ctry=ctry, cont=cont,
                      year=int(g.year.iloc[0]), date=g.race_date.dropna().iloc[0] if g.race_date.notna().any() else None,
                      exc=exception(rid, g.exception.iloc[0]), reg=len(g), start=int((g.fs != "DNS").sum()), fin=len(fin),
                      bad=int(not (15000 <= med <= 32400))))  # median finish outside 4h10-9h => not a genuine half-distance result set
